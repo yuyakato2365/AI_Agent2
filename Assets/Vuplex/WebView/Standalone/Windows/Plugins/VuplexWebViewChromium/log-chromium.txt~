@@ -1,0 +1,3 @@
+[27800:26560:0315/153337.399:WARNING:chrome\browser\signin\account_consistency_mode_manager.cc:72] Desktop Identity Consistency cannot be enabled as no OAuth client ID and client secret have been configured.
+[27800:26560:0315/153339.735:ERROR:components\device_event_log\device_event_log_impl.cc:202] [15:33:39.735] USB: usb_service_win.cc:445 Failed to parse device interface GUID:
+[27800:22776:0315/153350.369:WARNING:cef\libcef\common\task_impl.cc:31] No task runner for threadId 0

@@ -1,0 +1,18 @@
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Bb]ee/
+UserSettings/
+.vs/
+.idea/
+*.csproj
+*.sln
+.DS_Store
+Thumbs.db
+
+# Vuplex huge native binaries
+Assets/Vuplex/WebView/Standalone/Windows/Plugins/VuplexWebViewChromium/libcef.dll
+Assets/Vuplex/WebView/Standalone/Windows/Plugins/libcef_with_codecs.dll
