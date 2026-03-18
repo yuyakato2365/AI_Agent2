@@ -1656,7 +1656,7 @@ MonoBehaviour:
   PrintResult: 1
   TargetSampleRate: 0
   BargeInMinDuration: 1.5
-  ApiKey: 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
+  ApiKey: 
   Model: whisper-1
   Prompt: 
   Temperature: 0
@@ -1675,7 +1675,7 @@ MonoBehaviour:
   Timeout: 10
   isDebug: 0
   _IsEnabled: 1
-  ApiKey: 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
+  ApiKey: 
   Voice: nova
   Speed: 1
 --- !u!114 &1886433088
@@ -1711,7 +1711,7 @@ MonoBehaviour:
   ErrorMessageContent: 
   historyTurns: 100
   contextTimeout: 600
-  ApiKey: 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
+  ApiKey: 
   Model: gpt-5.1
   ChatCompletionUrl: 
   IsAzure: 0
@@ -1790,7 +1790,7 @@ MonoBehaviour:
   ErrorMessageContent: 
   historyTurns: 100
   contextTimeout: 600
-  ApiKey: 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
+  ApiKey: 
   Model: gpt-5.1
   ChatCompletionUrl: 
   IsAzure: 0
