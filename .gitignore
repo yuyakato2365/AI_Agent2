@@ -16,3 +16,9 @@ Thumbs.db
 # Vuplex huge native binaries
 Assets/Vuplex/WebView/Standalone/Windows/Plugins/VuplexWebViewChromium/libcef.dll
 Assets/Vuplex/WebView/Standalone/Windows/Plugins/libcef_with_codecs.dll
+# Vuplex Mac binaries
+Assets/Vuplex/WebView/Standalone/Mac/
+Assets/Vuplex/WebView/Standalone/Mac.meta
+Assets/Vuplex/WebView/Standalone/MacWebKit/
+Assets/Vuplex/WebView/Standalone/MacWebKit.meta
+Assets/Vuplex/WebView/Standalone/Windows/Plugins/VuplexWebViewChromium/log-chromium.txt~

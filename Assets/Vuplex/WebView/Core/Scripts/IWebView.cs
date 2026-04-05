@@ -1,4 +1,3 @@
-// 221be113-6074-0024-3a8a-292b0f380914
 // Copyright (c) 2026 Vuplex Inc. All rights reserved.
 //
 // Licensed under the Vuplex Commercial Software Library License, you may
