@@ -1167,6 +1167,36 @@ namespace ChatdollKit.LLM.ChatGPT
             return chatGPTSession;
         }
 
+        public void ResetConversationContext()
+        {
+            ClearContext();
+            contextUpdatedAt = Time.time;
+        }
+
+        public void AppendConversationContextMessage(string role, string text)
+        {
+            if (string.IsNullOrWhiteSpace(role) || string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            switch (role)
+            {
+                case "system":
+                    context.Add(new ChatGPTSystemMessage(text));
+                    break;
+
+                case "user":
+                    context.Add(new ChatGPTUserMessage(text));
+                    break;
+
+                case "assistant":
+                    context.Add(new ChatGPTAssistantMessage(text));
+                    break;
+            }
+
+            contextUpdatedAt = Time.time;
+        }
         public virtual async UniTask StartStreamingAsync(
             ChatGPTSession chatGPTSession,
             Dictionary<string, string> customParameters,
