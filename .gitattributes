@@ -1,0 +1,2 @@
+Assets/Vuplex/WebView/Standalone/Mac/Plugins/**/*.bundle/** filter=lfs diff=lfs merge=lfs -text
+Assets/Vuplex/WebView/Standalone/MacWebKit/Plugins/**/*.bundle/** filter=lfs diff=lfs merge=lfs -text
