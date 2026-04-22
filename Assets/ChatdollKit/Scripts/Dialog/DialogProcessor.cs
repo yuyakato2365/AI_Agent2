@@ -21,12 +21,14 @@ namespace ChatdollKit.Dialog
             Error
         }
         public DialogStatus Status { get; private set; }
+        public event Action<DialogStatus> StatusChanged;
         private string processingId { get; set; }
         private CancellationTokenSource dialogTokenSource { get; set; }
 
         // Actions for each status
         public Func<string, Dictionary<string, object>, CancellationToken, UniTask> OnStartAsync { get; set; }
         public Func<string, Dictionary<string, object>, CancellationToken, UniTask> OnRequestRecievedAsync { get; set; }
+        public Func<string, Dictionary<string, object>, CancellationToken, UniTask<string>> OnBeforeLLMAsync { get; set; }
         public Func<ILLMSession, CancellationToken, UniTask> OnBeforeProcessContentStreamAsync { get; set; }
         public Func<string, Dictionary<string, object>, ILLMSession, CancellationToken, UniTask> OnResponseShownAsync { get; set; }
         public Func<bool, CancellationToken, UniTask> OnEndAsync { get; set; }
@@ -67,7 +69,7 @@ namespace ChatdollKit.Dialog
             // Register tool to toolResolver and its spec to toolSpecs
             LoadLLMTools();
 
-            Status = DialogStatus.Idling;
+            SetStatus(DialogStatus.Idling);
         }
 
         // OnDestroy
@@ -135,7 +137,7 @@ namespace ChatdollKit.Dialog
                 return;
             }
 
-            Status = DialogStatus.Initializing;
+            SetStatus(DialogStatus.Initializing);
             processingId = Guid.NewGuid().ToString();
             var currentProcessingId = processingId;
 
@@ -201,8 +203,17 @@ namespace ChatdollKit.Dialog
                     }
                 }
 
+                if (OnBeforeLLMAsync != null)
+                {
+                    var updatedText = await OnBeforeLLMAsync(text, payloads, token);
+                    if (!string.IsNullOrWhiteSpace(updatedText))
+                    {
+                        text = updatedText;
+                    }
+                }
+
                 // Call LLM
-                Status = DialogStatus.Processing;
+                SetStatus(DialogStatus.Processing);
                 var messages = await llmService.MakePromptAsync("_", text, llmPayloads, token);
                 var llmSession = await llmService.GenerateContentAsync(messages, llmPayloads, token: token);
 
@@ -218,7 +229,7 @@ namespace ChatdollKit.Dialog
                 await OnRequestRecievedTask;
 
                 // Show response
-                Status = DialogStatus.Responding;
+                SetStatus(DialogStatus.Responding);
                 var showContentTask = llmContentProcessor.ShowContentAsync(llmSession, token);
 
                 // Wait for API stream ends
@@ -243,7 +254,7 @@ namespace ChatdollKit.Dialog
             {
                 if (!token.IsCancellationRequested)
                 {
-                    Status = DialogStatus.Error;
+                    SetStatus(DialogStatus.Error);
 
                     Debug.LogError($"Error at StartDialogAsync: {ex.Message}\n{ex.StackTrace}");
                     // Stop running animation and voice then get new token to say error
@@ -257,7 +268,7 @@ namespace ChatdollKit.Dialog
             }
             finally
             {
-                Status = DialogStatus.Finalizing;
+                SetStatus(DialogStatus.Finalizing);
 
                 if (OnEndAsync != null)
                 {
@@ -274,9 +285,26 @@ namespace ChatdollKit.Dialog
                 if (currentProcessingId == processingId)
                 {
                     // Reset status when another dialog is not started
-                    Status = DialogStatus.Idling;
+                    SetStatus(DialogStatus.Idling);
                 }
             }
+        }
+
+        private void SetStatus(DialogStatus status)
+        {
+            if (Status == status)
+            {
+                return;
+            }
+
+            Status = status;
+            StatusChanged?.Invoke(Status);
+
+            global::ObservationHub.Publish(global::ObservationEvent.Create(
+                    global::ObservationEvent.EventKind.DialogStatusChanged,
+                    Status.ToString(),
+                    "dialog")
+                .WithTitle(Status.ToString()));
         }
 
         // Stop chat

@@ -349,6 +349,7 @@ namespace ChatdollKit.LLM
         public List<string> OptionalSplitChars = new List<string>() { "、", ", " };
         public string ThinkTag = "thinking";
         public int MaxLengthBeforeOptionalSplit = 0;
+        public int MaxLengthBeforeForcedSplit = 0;
 
         [Header("Display timing settings")]
         public int InterSentenceDelayMs = 300;
@@ -611,6 +612,11 @@ namespace ChatdollKit.LLM
                         tempBuffer = "";
                     }
                 }
+                else if (ShouldForceSplit(tempBuffer, input, i))
+                {
+                    result.Add(tempBuffer);
+                    tempBuffer = "";
+                }
             }
 
             if (!string.IsNullOrEmpty(tempBuffer))
@@ -619,6 +625,32 @@ namespace ChatdollKit.LLM
             }
 
             return result;
+        }
+
+        private bool ShouldForceSplit(string tempBuffer, string input, int currentIndex)
+        {
+            if (MaxLengthBeforeForcedSplit <= 0 || tempBuffer.Length < MaxLengthBeforeForcedSplit)
+            {
+                return false;
+            }
+
+            var current = input[currentIndex];
+            if (char.IsWhiteSpace(current))
+            {
+                return true;
+            }
+
+            if (current == '、' || current == ',' || current == ';' || current == '；' || current == ':' || current == '：')
+            {
+                return true;
+            }
+
+            if (currentIndex + 1 >= input.Length)
+            {
+                return true;
+            }
+
+            return tempBuffer.Length >= MaxLengthBeforeForcedSplit * 2;
         }
 
         private bool IsSplitChar(string character)

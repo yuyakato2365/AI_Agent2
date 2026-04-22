@@ -125,6 +125,7 @@ namespace ChatdollKit
         private Action<string> activityLogWritingHandler;
         private Action<string> activityLogTypingHandler;
         private Action<string> activityLogDrawingHandler;
+        private Action<global::ObservationEvent> observationHandler;
 
         private enum WorkAnimationState
         {
@@ -134,6 +135,7 @@ namespace ChatdollKit
             Writing,
             Typing,
             Drawing,
+            Confirming,
             Error,
         }
 
@@ -159,6 +161,7 @@ namespace ChatdollKit
             ActivityLogPresenter = ActivityLogPresenter ?? gameObject.GetComponent<AgentActivityLogPresenter>();
 
             TrySubscribeActivityLogPresenter();
+            TrySubscribeObservationHub();
 
             if (LLMContentProcessor != null)
             {
@@ -800,6 +803,78 @@ namespace ChatdollKit
         private void OnDestroy()
         {
             TryUnsubscribeActivityLogPresenter();
+            TryUnsubscribeObservationHub();
+        }
+
+        private void TrySubscribeObservationHub()
+        {
+            observationHandler = HandleObservation;
+            global::ObservationHub.GlobalObservationPublished += observationHandler;
+        }
+
+        private void TryUnsubscribeObservationHub()
+        {
+            if (observationHandler != null)
+            {
+                global::ObservationHub.GlobalObservationPublished -= observationHandler;
+                observationHandler = null;
+            }
+        }
+
+        private void HandleObservation(global::ObservationEvent observation)
+        {
+            if (observation == null)
+            {
+                return;
+            }
+
+            switch (observation.Kind)
+            {
+                case global::ObservationEvent.EventKind.SearchStarted:
+                case global::ObservationEvent.EventKind.SearchResults:
+                case global::ObservationEvent.EventKind.SearchAction:
+                    MarkResearchActivity(WorkAnimationState.Searching);
+                    if (!IsArtifactProductionActive() || !prioritizeArtifactProductionOverPageReading)
+                    {
+                        SetWorkAnimationState(WorkAnimationState.Searching, forceReplay: true);
+                    }
+                    break;
+
+                case global::ObservationEvent.EventKind.PageOpened:
+                case global::ObservationEvent.EventKind.PageReading:
+                case global::ObservationEvent.EventKind.FileReferenced:
+                case global::ObservationEvent.EventKind.ReasoningSummary:
+                    MarkResearchActivity(WorkAnimationState.Reading);
+                    if (!IsArtifactProductionActive() || allowTemporaryReadingDuringArtifactProduction)
+                    {
+                        SetWorkAnimationState(WorkAnimationState.Reading, forceReplay: true);
+                    }
+                    break;
+
+                case global::ObservationEvent.EventKind.Writing:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Writing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.Coding:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Typing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.AppBuilding:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Drawing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.ClarificationRequested:
+                case global::ObservationEvent.EventKind.AlignmentUpdated:
+                    SetWorkAnimationState(WorkAnimationState.Confirming, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.Error:
+                    TryPlayErrorWorkAnimation();
+                    break;
+            }
         }
 
         private void TrySubscribeActivityLogPresenter()
@@ -1288,6 +1363,7 @@ namespace ChatdollKit
                 case WorkAnimationState.Writing: return writingAnimationName;
                 case WorkAnimationState.Typing: return typingAnimationName;
                 case WorkAnimationState.Drawing: return drawingAnimationName;
+                case WorkAnimationState.Confirming: return readingAnimationName;
                 case WorkAnimationState.Error: return errorAnimationName;
                 default: return null;
             }
@@ -1560,7 +1636,7 @@ namespace ChatdollKit
         [SerializeField] private bool keepWorkAnimationOnDialogEnd = true;
         [SerializeField] private float researchSessionGraceSeconds = 8.0f;
         [SerializeField] private float workAnimationRefreshIntervalSeconds = 0.75f;
-        [SerializeField] private bool preferSearchingAnimationDuringResearch = true;
+        [SerializeField] private bool preferSearchingAnimationDuringResearch = false;
 
         [Header("ChatdollKit components")]
         public ModelController ModelController;
@@ -1590,6 +1666,7 @@ namespace ChatdollKit
         private Action<string> activityLogTypingHandler;
         private Action<string> activityLogDrawingHandler;
         private Action<string> activityLogResearchCompletedHandler;
+        private Action<global::ObservationEvent> observationHandler;
 
         private enum WorkAnimationState
         {
@@ -1599,6 +1676,7 @@ namespace ChatdollKit
             Writing,
             Typing,
             Drawing,
+            Confirming,
             Error,
         }
 
@@ -1611,6 +1689,7 @@ namespace ChatdollKit
         private float lastResearchActivityTime = -999f;
         private float lastWorkAnimationRefreshTime = -999f;
         private WorkAnimationState lastResearchWorkAnimationState = WorkAnimationState.Searching;
+        private CancellationTokenSource characterMessageCancellationTokenSource;
 
         private void Awake()
         {
@@ -1621,6 +1700,7 @@ namespace ChatdollKit
             ActivityLogPresenter = ActivityLogPresenter ?? gameObject.GetComponent<AgentActivityLogPresenter>();
 
             TrySubscribeActivityLogPresenter();
+            TrySubscribeObservationHub();
 
             if (LLMContentProcessor != null)
             {
@@ -1642,6 +1722,12 @@ namespace ChatdollKit
                 UpdateArtifactProductionStateFromStream();
                 if (!IsArtifactProductionActive())
                 {
+                    EndResearchSession(resetToIdleState: false);
+                    if (activeWorkAnimationState == WorkAnimationState.Searching ||
+                        activeWorkAnimationState == WorkAnimationState.Reading)
+                    {
+                        ClearWorkAnimationState(startIdling: false);
+                    }
                     ActivityLogPresenter?.SetStatus("話しています");
                 }
 
@@ -1651,7 +1737,10 @@ namespace ChatdollKit
                     {
                         await UniTask.Delay((int)(voice.PreGap * 1000), cancellationToken: token);
                     }
-                    _ = CharacterMessageWindow.ShowMessageAsync(voice.Text, token);
+
+                    CancelCharacterMessageDisplay();
+                    characterMessageCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    ShowCharacterMessageAsync(voice.Text, characterMessageCancellationTokenSource.Token).Forget();
                 }
             };
 
@@ -1675,7 +1764,7 @@ namespace ChatdollKit
                 activeStreamArtifactType = null;
                 EndResearchSession(resetToIdleState: false);
                 ResetCurrentWorkAnimation();
-                CharacterMessageWindow?.Hide();
+                HideCharacterMessageWindow();
 
                 if (MicrophoneMuteBy == MicrophoneMuteStrategy.StopDevice)
                 {
@@ -1757,7 +1846,7 @@ namespace ChatdollKit
                     await UniTask.Delay(responseDisplayHoldMs, cancellationToken: token);
                 }
 
-                CharacterMessageWindow?.Hide();
+                HideCharacterMessageWindow();
 
                 if (MicrophoneMuteBy == MicrophoneMuteStrategy.StopDevice)
                 {
@@ -1802,7 +1891,7 @@ namespace ChatdollKit
             DialogProcessor.OnStopAsync = async (forSuccessiveDialog) =>
             {
                 ModelController.SpeechController.StopSpeech();
-                CharacterMessageWindow?.Hide();
+                HideCharacterMessageWindow();
 
                 if (!forSuccessiveDialog)
                 {
@@ -2213,7 +2302,110 @@ namespace ChatdollKit
 
         private void OnDestroy()
         {
+            CancelCharacterMessageDisplay();
             TryUnsubscribeActivityLogPresenter();
+            TryUnsubscribeObservationHub();
+        }
+
+        private async UniTaskVoid ShowCharacterMessageAsync(string text, CancellationToken token)
+        {
+            try
+            {
+                await CharacterMessageWindow.ShowMessageAsync(text, token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected when the next spoken chunk replaces the current message.
+            }
+        }
+
+        private void HideCharacterMessageWindow()
+        {
+            CancelCharacterMessageDisplay();
+            CharacterMessageWindow?.Hide();
+        }
+
+        private void CancelCharacterMessageDisplay()
+        {
+            if (characterMessageCancellationTokenSource == null)
+            {
+                return;
+            }
+
+            characterMessageCancellationTokenSource.Cancel();
+            characterMessageCancellationTokenSource.Dispose();
+            characterMessageCancellationTokenSource = null;
+        }
+
+        private void TrySubscribeObservationHub()
+        {
+            observationHandler = HandleObservation;
+            global::ObservationHub.GlobalObservationPublished += observationHandler;
+        }
+
+        private void TryUnsubscribeObservationHub()
+        {
+            if (observationHandler != null)
+            {
+                global::ObservationHub.GlobalObservationPublished -= observationHandler;
+                observationHandler = null;
+            }
+        }
+
+        private void HandleObservation(global::ObservationEvent observation)
+        {
+            if (observation == null)
+            {
+                return;
+            }
+
+            switch (observation.Kind)
+            {
+                case global::ObservationEvent.EventKind.SearchStarted:
+                case global::ObservationEvent.EventKind.SearchAction:
+                    MarkResearchActivity(WorkAnimationState.Searching);
+                    if (!IsArtifactProductionActive() || !prioritizeArtifactProductionOverPageReading)
+                    {
+                        SetWorkAnimationState(WorkAnimationState.Searching, forceReplay: true);
+                    }
+                    break;
+
+                case global::ObservationEvent.EventKind.SearchResults:
+                case global::ObservationEvent.EventKind.PageOpened:
+                case global::ObservationEvent.EventKind.PageReading:
+                case global::ObservationEvent.EventKind.FileReferenced:
+                case global::ObservationEvent.EventKind.ReasoningSummary:
+                    MarkResearchActivity(WorkAnimationState.Reading);
+                    if (!IsArtifactProductionActive() || allowTemporaryReadingDuringArtifactProduction)
+                    {
+                        SetWorkAnimationState(WorkAnimationState.Reading, forceReplay: true);
+                    }
+                    break;
+
+                case global::ObservationEvent.EventKind.Writing:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Writing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.Coding:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Typing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.AppBuilding:
+                    EndResearchSession(resetToIdleState: false);
+                    SetWorkAnimationState(WorkAnimationState.Drawing, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.ClarificationRequested:
+                case global::ObservationEvent.EventKind.AlignmentUpdated:
+                    SetWorkAnimationState(WorkAnimationState.Confirming, forceReplay: true);
+                    break;
+
+                case global::ObservationEvent.EventKind.Error:
+                    TryPlayErrorWorkAnimation();
+                    break;
+            }
         }
 
         private void TrySubscribeActivityLogPresenter()
@@ -2709,6 +2901,7 @@ namespace ChatdollKit
                 case WorkAnimationState.Writing: return writingAnimationName;
                 case WorkAnimationState.Typing: return typingAnimationName;
                 case WorkAnimationState.Drawing: return drawingAnimationName;
+                case WorkAnimationState.Confirming: return readingAnimationName;
                 case WorkAnimationState.Error: return errorAnimationName;
                 default: return null;
             }
