@@ -13,6 +13,9 @@ namespace ChatdollKit.Model
         public Func<string, Dictionary<string, object>, CancellationToken, UniTask<AudioClip>> SpeechSynthesizerFunc;
         public Action<Voice, CancellationToken> OnSayStart;
         public Action OnSayEnd;
+        public float FallbackSecondsPerCharacter = 0.08f;
+        public float MinFallbackSpeechDuration = 0.8f;
+        public float MaxFallbackSpeechDuration = 6.0f;
         private ConcurrentQueue<Voice> voicePrefetchQueue = new ConcurrentQueue<Voice>();
         private CancellationTokenSource voicePrefetchCancellationTokenSource;
         public Action<float[]> HandlePlayingSamples;
@@ -58,7 +61,14 @@ namespace ChatdollKit.Model
                     AudioClip clip = null;
 
                     var parameters = v.TTSConfig != null ? v.TTSConfig.Params : new Dictionary<string, object>();
-                    clip = await SpeechSynthesizerFunc(v.Text, parameters, token);
+                    if (SpeechSynthesizerFunc == null)
+                    {
+                        Debug.LogWarning("SpeechSynthesizerFunc is not configured.");
+                    }
+                    else
+                    {
+                        clip = await SpeechSynthesizerFunc(v.Text, parameters, token);
+                    }
 
                     if (clip != null)
                     {
@@ -151,6 +161,11 @@ namespace ChatdollKit.Model
                         }
 
                     }
+                    else
+                    {
+                        Debug.LogWarning($"No audio clip was generated for speech text: {v.Text}");
+                        await WaitFallbackSpeechDurationAsync(v.Text, token);
+                    }
                 }
 
                 catch (Exception ex)
@@ -171,6 +186,11 @@ namespace ChatdollKit.Model
         // Start downloading voices from web/TTS
         public void PrefetchVoices(List<Voice> voices, CancellationToken token)
         {
+            if (SpeechSynthesizerFunc == null)
+            {
+                return;
+            }
+
             foreach (var voice in voices)
             {
                 voicePrefetchQueue.Enqueue(voice);
@@ -188,8 +208,11 @@ namespace ChatdollKit.Model
                 {
                     if (voicePrefetchQueue.TryDequeue(out var voice))
                     {
-                        var parameters = voice.TTSConfig != null ? voice.TTSConfig.Params : new Dictionary<string, object>();
-                        await SpeechSynthesizerFunc(voice.Text, parameters, token);
+                        if (SpeechSynthesizerFunc != null)
+                        {
+                            var parameters = voice.TTSConfig != null ? voice.TTSConfig.Params : new Dictionary<string, object>();
+                            await SpeechSynthesizerFunc(voice.Text, parameters, token);
+                        }
                     }
                     else
                     {
@@ -207,6 +230,22 @@ namespace ChatdollKit.Model
         public void StopSpeech()
         {
             AudioSource.Stop();
+        }
+
+        private async UniTask WaitFallbackSpeechDurationAsync(string text, CancellationToken token)
+        {
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var duration = Mathf.Clamp(
+                (text ?? string.Empty).Length * FallbackSecondsPerCharacter,
+                MinFallbackSpeechDuration,
+                MaxFallbackSpeechDuration
+            );
+
+            await UniTask.Delay((int)(duration * 1000), cancellationToken: token);
         }
     }
 }

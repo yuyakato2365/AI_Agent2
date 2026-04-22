@@ -22,6 +22,7 @@ namespace ChatdollKit.LLM.ChatGPT
         public int MaxTokens = 0;
         public float Temperature = 0.5f;
         public string ReasoningEffort = "none";
+        public string ReasoningSummary = "";
         public float FrequencyPenalty = 0.0f;
         public bool Logprobs = false;
         public int TopLogprobs = 0;
@@ -30,6 +31,9 @@ namespace ChatdollKit.LLM.ChatGPT
 
         [Header("Responses API")]
         public bool EnableWebSearch = true;
+        public bool EnableFileSearch = false;
+        public List<string> FileSearchVectorStoreIds = new List<string>();
+        public bool EnableCodeInterpreter = false;
         public bool StoreResponses = false;
 
         [Header("Network configuration")]
@@ -192,10 +196,17 @@ namespace ChatdollKit.LLM.ChatGPT
             var normalizedReasoningEffort = NormalizeReasoningEffort(Model, ReasoningEffort);
             if (!string.IsNullOrEmpty(normalizedReasoningEffort))
             {
-                data["reasoning"] = new Dictionary<string, object>
+                var reasoning = new Dictionary<string, object>
                 {
                     { "effort", normalizedReasoningEffort }
                 };
+
+                if (!string.IsNullOrWhiteSpace(ReasoningSummary))
+                {
+                    reasoning["summary"] = ReasoningSummary.Trim();
+                }
+
+                data["reasoning"] = reasoning;
             }
 
             var tools = new List<Dictionary<string, object>>();
@@ -205,6 +216,24 @@ namespace ChatdollKit.LLM.ChatGPT
                 tools.Add(new Dictionary<string, object>
                 {
                     { "type", "web_search" }
+                });
+            }
+
+            if (EnableFileSearch && FileSearchVectorStoreIds != null && FileSearchVectorStoreIds.Count > 0)
+            {
+                tools.Add(new Dictionary<string, object>
+                {
+                    { "type", "file_search" },
+                    { "vector_store_ids", FileSearchVectorStoreIds }
+                });
+            }
+
+            if (EnableCodeInterpreter)
+            {
+                tools.Add(new Dictionary<string, object>
+                {
+                    { "type", "code_interpreter" },
+                    { "container", new Dictionary<string, object> { { "type", "auto" } } }
                 });
             }
 
@@ -1537,6 +1566,8 @@ namespace ChatdollKit.LLM.ChatGPT
                 return;
             }
 
+            global::ObservationHub.PublishWebSearchMessage(message);
+
             if (DebugMode)
             {
                 Debug.Log($"Web search: {message}");
@@ -1855,6 +1886,19 @@ namespace ChatdollKit.LLM.ChatGPT
                         SetToolCallInfo?.Invoke(currentFunctionCallId, currentFunctionName, argsDelta);
                         break;
 
+                    case "response.reasoning_summary_text.delta":
+                    case "response.reasoning_summary.delta":
+                    case "response.reasoning.delta":
+                        var summaryDelta = (string)j["delta"];
+                        if (!string.IsNullOrWhiteSpace(summaryDelta))
+                        {
+                            global::ObservationHub.Publish(global::ObservationEvent.Create(
+                                global::ObservationEvent.EventKind.ReasoningSummary,
+                                summaryDelta,
+                                "responses.reasoning"));
+                        }
+                        break;
+
                     case "response.output_item.added":
                     case "response.output_item.done":
                         HandleOutputItem(j["item"] as JObject);
@@ -1918,7 +1962,57 @@ namespace ChatdollKit.LLM.ChatGPT
 
                         EmitWebSearchActionInfo(info, emitLifecycleDetail: false);
                         break;
+
+                    case "file_search_call":
+                        HandleFileSearchItem(item);
+                        break;
+
+                    case "code_interpreter_call":
+                        HandleCodeInterpreterItem(item);
+                        break;
                 }
+            }
+
+            private void HandleFileSearchItem(JObject item)
+            {
+                if (item == null)
+                {
+                    return;
+                }
+
+                var query = (string)item["query"];
+                if (string.IsNullOrWhiteSpace(query) && item["queries"] is JArray queries && queries.Count > 0)
+                {
+                    query = (string)queries[0];
+                }
+                var status = (string)item["status"];
+                var detail = !string.IsNullOrWhiteSpace(query)
+                    ? query
+                    : (!string.IsNullOrWhiteSpace(status) ? status : "file_search");
+
+                global::ObservationHub.Publish(global::ObservationEvent.Create(
+                        global::ObservationEvent.EventKind.FileReferenced,
+                        detail,
+                        "responses.file_search")
+                    .WithQuery(detail)
+                    .WithRaw("file_search_call", item.ToString(Formatting.None)));
+            }
+
+            private void HandleCodeInterpreterItem(JObject item)
+            {
+                if (item == null)
+                {
+                    return;
+                }
+
+                var status = (string)item["status"];
+                var detail = !string.IsNullOrWhiteSpace(status) ? status : "code_interpreter";
+
+                global::ObservationHub.Publish(global::ObservationEvent.Create(
+                        global::ObservationEvent.EventKind.Coding,
+                        detail,
+                        "responses.code_interpreter")
+                    .WithRaw("code_interpreter_call", item.ToString(Formatting.None)));
             }
 
             private void HandleWebSearchLifecycleEvent(string eventType, JObject payload)
@@ -1965,12 +2059,16 @@ namespace ChatdollKit.LLM.ChatGPT
 
                 if (!string.IsNullOrWhiteSpace(info.ActionType))
                 {
-                    var detail = !string.IsNullOrWhiteSpace(info.Url)
-                        ? info.Url
-                        : !string.IsNullOrWhiteSpace(info.Query)
-                            ? info.Query
-                            : (info.Queries != null && info.Queries.Count > 0 ? string.Join(" / ", info.Queries) : "詳細なし");
-                    SetWebSearchInfo?.Invoke($"search_action:{info.ActionType}|{detail}");
+                    if (!info.EmittedSearchAction)
+                    {
+                        var detail = !string.IsNullOrWhiteSpace(info.Url)
+                            ? info.Url
+                            : !string.IsNullOrWhiteSpace(info.Query)
+                                ? info.Query
+                                : (info.Queries != null && info.Queries.Count > 0 ? string.Join(" / ", info.Queries) : "詳細なし");
+                        SetWebSearchInfo?.Invoke($"search_action:{info.ActionType}|{detail}");
+                        info.EmittedSearchAction = true;
+                    }
                 }
 
                 if (!string.IsNullOrWhiteSpace(info.Url))
@@ -1981,9 +2079,10 @@ namespace ChatdollKit.LLM.ChatGPT
                         info.EmittedPageOpen = true;
                     }
 
-                    if (emitLifecycleDetail)
+                    if (emitLifecycleDetail && !info.EmittedPageReading)
                     {
                         SetWebSearchInfo?.Invoke($"page_reading:{info.Url}");
+                        info.EmittedPageReading = true;
                     }
                 }
                 else if (emitLifecycleDetail)
@@ -2003,7 +2102,9 @@ namespace ChatdollKit.LLM.ChatGPT
                 public List<string> Queries;
                 public string Url;
                 public bool EmittedSearchStarted;
+                public bool EmittedSearchAction;
                 public bool EmittedPageOpen;
+                public bool EmittedPageReading;
             }
         }
     }

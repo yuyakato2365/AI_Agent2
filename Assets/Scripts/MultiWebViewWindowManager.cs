@@ -354,12 +354,21 @@ public class MultiWebViewWindowManager : MonoBehaviour
     [SerializeField]
     private bool bringNewWindowToFront = true;
 
+    [SerializeField]
+    private bool useObservationHub = true;
+
     private readonly List<BrowserWebViewWindow> windows = new List<BrowserWebViewWindow>();
     private string lastOpenedUrl = string.Empty;
     private int createdWindowCount = 0;
 
     private void Start()
     {
+        if (useObservationHub)
+        {
+            ObservationHub.GlobalObservationPublished += HandleObservationPublished;
+            return;
+        }
+
         if (activityLogPresenter == null)
         {
             activityLogPresenter = FindFirstObjectByType<AgentActivityLogPresenter>();
@@ -376,10 +385,26 @@ public class MultiWebViewWindowManager : MonoBehaviour
 
     private void OnDestroy()
     {
+        ObservationHub.GlobalObservationPublished -= HandleObservationPublished;
+
         if (activityLogPresenter != null)
         {
             activityLogPresenter.OnUrlLogged -= HandleUrlLogged;
         }
+    }
+
+    private void HandleObservationPublished(ObservationEvent observation)
+    {
+        if (observation == null || observation.Kind != ObservationEvent.EventKind.PageOpened)
+        {
+            return;
+        }
+
+        var url = !string.IsNullOrWhiteSpace(observation.Url)
+            ? observation.Url
+            : observation.Detail;
+
+        HandleUrlLogged(url);
     }
 
     private void HandleUrlLogged(string url)
